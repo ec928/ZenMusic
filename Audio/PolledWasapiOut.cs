@@ -81,6 +81,7 @@ internal sealed class PolledWasapiOut : IWavePlayer, IWavePosition
             _thread = new Thread(PlayThread)
             {
                 IsBackground = true,
+                Priority = ThreadPriority.Highest,
                 Name = "ZenMusic WASAPI"
             };
             _thread.Start();
@@ -140,8 +141,12 @@ internal sealed class PolledWasapiOut : IWavePlayer, IWavePosition
         Exception? error = null;
         AudioClient? client = _client;
         AudioRenderClient? render = _render;
+        IntPtr mmcssHandle = IntPtr.Zero;
         try
         {
+            uint taskIndex = 0;
+            try { mmcssHandle = AvSetMmThreadCharacteristicsW("Pro Audio", ref taskIndex); } catch { }
+
             if (client == null || render == null || _source == null) return;
 
             bool started = false;
@@ -172,9 +177,23 @@ internal sealed class PolledWasapiOut : IWavePlayer, IWavePosition
             error = ex;
             _state = PlaybackState.Stopped;
         }
+        finally
+        {
+            if (mmcssHandle != IntPtr.Zero)
+            {
+                try { AvRevertMmThreadCharacteristics(mmcssHandle); } catch { }
+            }
+        }
 
         PlaybackStopped?.Invoke(this, new StoppedEventArgs(error));
     }
+
+    [DllImport("avrt.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr AvSetMmThreadCharacteristicsW(string taskName, ref uint taskIndex);
+
+    [DllImport("avrt.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AvRevertMmThreadCharacteristics(IntPtr avrtHandle);
 
     /// <summary>Writes up to <paramref name="frameCount"/> frames. True when the source has ended.</summary>
     private bool WriteAvailable(AudioRenderClient render, int frameCount)

@@ -4395,7 +4395,9 @@ public sealed partial class MainWindow : Window
         var dur = _engine.Duration;
         SyncPlaybackProgressUi(pos, dur);
 
-        if (_engine.IsPlaying && Interlocked.CompareExchange(ref _preopeningNextTrack, 1, 0) == 0)
+        double preopenLeadSec = Math.Max(5.0, _engine.CrossfadeSeconds + 4.0);
+        bool nearTrackEnd = dur <= TimeSpan.Zero || (dur - pos).TotalSeconds <= preopenLeadSec;
+        if (_engine.IsPlaying && nearTrackEnd && Interlocked.CompareExchange(ref _preopeningNextTrack, 1, 0) == 0)
         {
             _ = Task.Run(() =>
             {
@@ -4561,8 +4563,16 @@ public sealed partial class MainWindow : Window
         _engine.Seek(TimeSpan.FromSeconds(_pendingSeekSeconds));
     }
 
+    private static bool IsSeekSliderNavigationKey(VirtualKey key) => key is
+        VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down or
+        VirtualKey.PageUp or VirtualKey.PageDown or VirtualKey.Home or VirtualKey.End;
+
     private void SeekSlider_KeyUp(object sender, KeyRoutedEventArgs e)
     {
+        // Hardware volume wheels/rollers send VK_VOLUME_UP/DOWN KeyUp to the focused control.
+        // Only slider navigation keys should commit a seek.
+        if (!IsSeekSliderNavigationKey(e.Key)) return;
+        if (_isDraggingSeek || _isUpdatingSeekSlider || _engine.Duration.TotalSeconds <= 0) return;
         _seekCoalesceTimer.Stop();
         _engine.Seek(TimeSpan.FromSeconds(SeekSlider.Value));
     }

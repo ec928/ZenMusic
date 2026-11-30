@@ -71,6 +71,7 @@ public sealed class SeamlessStreamProvider : ISampleProvider, IDisposable
     private string _audiblePath = string.Empty;
     private TimeSpan _audibleDuration;
     private readonly Queue<PendingAudibleTransition> _pendingTransitions = new();
+    private volatile bool _hasPendingTransitions;
 
     private float[] _mixScratch = Array.Empty<float>();
     private bool _disposed;
@@ -294,6 +295,7 @@ public sealed class SeamlessStreamProvider : ISampleProvider, IDisposable
             _lookaheadArmed = false;
             _lookaheadEof = false;
             _pendingTransitions.Clear();
+            _hasPendingTransitions = false;
             _reachedEnd = false;
 
             var target = PlaybackClock.SeekTarget(position, _current.TotalDuration);
@@ -327,6 +329,7 @@ public sealed class SeamlessStreamProvider : ISampleProvider, IDisposable
 
     public void PollAudibleTransition(long speakerPlayedFrames)
     {
+        if (!_hasPendingTransitions) return;
         List<string>? transitionedPaths = null;
         lock (_sync)
         {
@@ -339,6 +342,7 @@ public sealed class SeamlessStreamProvider : ISampleProvider, IDisposable
                 transitionedPaths ??= new List<string>(1);
                 transitionedPaths.Add(tr.Path);
             }
+            _hasPendingTransitions = _pendingTransitions.Count > 0;
         }
 
         if (transitionedPaths != null)
@@ -354,7 +358,7 @@ public sealed class SeamlessStreamProvider : ISampleProvider, IDisposable
         if (framesRequested <= 0) return 0;
 
         int framesWritten = 0;
-        var toDisposeAfterLock = new List<TrackSlot>();
+        List<TrackSlot>? toDisposeAfterLock = null;
 
         lock (_sync)
         {
@@ -378,7 +382,7 @@ public sealed class SeamlessStreamProvider : ISampleProvider, IDisposable
 
                     if (actualFrames <= 0)
                     {
-                        EndFadeLocked(toDisposeAfterLock);
+                        EndFadeLocked(ref toDisposeAfterLock);
                         continue;
                     }
 
@@ -405,7 +409,7 @@ public sealed class SeamlessStreamProvider : ISampleProvider, IDisposable
                     framesWritten += actualFrames;
 
                     if (_fadeElapsedFrames >= _fadeTotalFrames || readOut < actualFrames * _channels)
-                        EndFadeLocked(toDisposeAfterLock);
+                        EndFadeLocked(ref toDisposeAfterLock);
                     continue;
                 }
 
@@ -466,6 +470,7 @@ public sealed class SeamlessStreamProvider : ISampleProvider, IDisposable
                         long notifyAt = fadeStartEmitted + _fadeTotalFrames / 3;
                         _pendingTransitions.Enqueue(new PendingAudibleTransition(
                             notifyAt, next.Path, next.TotalDuration, fadeStartEmitted));
+                        _hasPendingTransitions = true;
                         continue;
                     }
 
@@ -498,12 +503,13 @@ public sealed class SeamlessStreamProvider : ISampleProvider, IDisposable
                     var nextSlot = ConsumeNextSlotLocked();
                     if (nextSlot != null)
                     {
-                        toDisposeAfterLock.Add(_current);
+                        (toDisposeAfterLock ??= new List<TrackSlot>(1)).Add(_current);
                         long handoffFrame = _totalFramesEmitted;
                         _current = nextSlot;
                         _reachedEnd = false;
                         _pendingTransitions.Enqueue(new PendingAudibleTransition(
                             handoffFrame, nextSlot.Path, nextSlot.TotalDuration, handoffFrame));
+                        _hasPendingTransitions = true;
                         continue;
                     }
 
@@ -515,8 +521,11 @@ public sealed class SeamlessStreamProvider : ISampleProvider, IDisposable
             }
         }
 
-        foreach (var old in toDisposeAfterLock)
-            old.Dispose();
+        if (toDisposeAfterLock != null)
+        {
+            foreach (var old in toDisposeAfterLock)
+                old.Dispose();
+        }
 
         return framesWritten * _channels;
     }
@@ -553,9 +562,9 @@ public sealed class SeamlessStreamProvider : ISampleProvider, IDisposable
         return frames;
     }
 
-    private void EndFadeLocked(List<TrackSlot> toDispose)
+    private void EndFadeLocked(ref List<TrackSlot>? toDispose)
     {
-        if (_outgoingFade != null) toDispose.Add(_outgoingFade);
+        if (_outgoingFade != null) (toDispose ??= new List<TrackSlot>(1)).Add(_outgoingFade);
         _outgoingFade = null;
         _fadeTotalFrames = 0;
         _fadeElapsedFrames = 0;
@@ -638,6 +647,7 @@ public sealed class SeamlessStreamProvider : ISampleProvider, IDisposable
             fade = _outgoingFade; _outgoingFade = null;
             next = _preopenedNext; _preopenedNext = null;
             _pendingTransitions.Clear();
+            _hasPendingTransitions = false;
         }
         cur?.Dispose();
         fade?.Dispose();
