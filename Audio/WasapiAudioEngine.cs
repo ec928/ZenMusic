@@ -22,7 +22,7 @@ public sealed class WasapiAudioEngine : IDisposable
     private readonly DispatcherQueue _dispatcher;
     private readonly object _lock = new();
 
-    private WasapiOut? _output;
+    private IWavePlayer? _output;
     private SeamlessStreamProvider? _seamless;
     private EqualizerSampleProvider? _equalizerProvider;
     private RampedVolumeSampleProvider? _volumeProvider;
@@ -444,7 +444,7 @@ public sealed class WasapiAudioEngine : IDisposable
             return _matrixProvider;
         }
 
-        void InitOutput(WasapiOut output, ISampleProvider matrix)
+        void InitOutput(IWavePlayer output, ISampleProvider matrix)
         {
             if (matrix.WaveFormat.Channels >= 6 && mixFormat != null)
                 output.Init(new MultichannelFloatWaveProvider(matrix, mixFormat));
@@ -491,8 +491,9 @@ public sealed class WasapiAudioEngine : IDisposable
         }
 
         _output.PlaybackStopped += Output_PlaybackStopped;
-        _outputBytesPerFrame = Math.Max(4, _output.OutputWaveFormat.BlockAlign);
-        _outputSampleRate = Math.Max(1, _output.OutputWaveFormat.SampleRate);
+        WaveFormat deviceFormat = DeviceFormat(_output);
+        _outputBytesPerFrame = Math.Max(4, deviceFormat.BlockAlign);
+        _outputSampleRate = Math.Max(1, deviceFormat.SampleRate);
 
         if (autoPlay) _output.Play();
     }
@@ -569,21 +570,29 @@ public sealed class WasapiAudioEngine : IDisposable
 
     private static WaveStream CreateReader(string path) => AudioFileOpener.OpenWaveStream(path);
 
-    private static WasapiOut CreateWasapiOut(string? deviceId, bool exclusive)
+    private static WaveFormat DeviceFormat(IWavePlayer output) => output switch
     {
-        var shareMode = exclusive ? AudioClientShareMode.Exclusive : AudioClientShareMode.Shared;
-        // Shared mode is polled, with a deeper buffer than the old 60 ms event-sync stream.
-        // A hardware volume wheel steps the endpoint volume many times a second, and that
-        // event-sync stream underruns on each step.
-        int latency = exclusive ? 100 : 120;
-        bool eventSync = exclusive;
+        WasapiOut wasapi => wasapi.OutputWaveFormat,
+        PolledWasapiOut polled => polled.OutputWaveFormat,
+        _ => throw new InvalidOperationException("Unknown playback output.")
+    };
+
+    private static IWavePlayer CreateWasapiOut(string? deviceId, bool exclusive)
+    {
+        // Shared mode keeps its own buffer and refills it every few milliseconds. The old
+        // 120 ms player slept for 60 ms between refills, and a hardware volume step on the
+        // HDMI endpoint drained that gap.
+        if (!exclusive)
+            return new PolledWasapiOut(deviceId);
+
+        const int latency = 100;
         if (!string.IsNullOrEmpty(deviceId))
         {
             using var enumerator = new MMDeviceEnumerator();
             var device = enumerator.GetDevice(deviceId);
-            return new WasapiOut(device, shareMode, eventSync, latency: latency);
+            return new WasapiOut(device, AudioClientShareMode.Exclusive, useEventSync: true, latency: latency);
         }
-        return new WasapiOut(shareMode, eventSync, latency: latency);
+        return new WasapiOut(AudioClientShareMode.Exclusive, useEventSync: true, latency: latency);
     }
 
     private void Output_PlaybackStopped(object? sender, StoppedEventArgs e)
@@ -863,8 +872,8 @@ public sealed class WasapiAudioEngine : IDisposable
     {
         try
         {
-            if (_output == null) return _lastClockBytes;
-            long clock = Math.Max(0, _output.GetPosition());
+            if (_output is not IWavePosition positioned) return _lastClockBytes;
+            long clock = Math.Max(0, positioned.GetPosition());
             if (clock == 0 && _lastClockBytes > 0)
                 return _lastClockBytes;
             _lastClockBytes = clock;
