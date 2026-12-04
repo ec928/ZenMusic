@@ -71,15 +71,19 @@ ZenMusic plays the music files in a folder on your PC. Point it at the folder an
 
 ## Install
 
-ZenMusic is a self-contained portable app for Windows 10 and 11 (x64):
+**[Install from the Microsoft Store](https://apps.microsoft.com/detail/9MSNR9FMJZ9P)** (Recommended)  
+Installs cleanly as a signed MSIX package, updates automatically, and gives no SmartScreen warnings.
+
+**[Download the portable zip](https://github.com/ec928/ZenMusic/releases)**  
+ZenMusic is also available as a self-contained portable build for Windows 10 and 11 (x64):
 
 1. Download the latest `.zip` from [Releases](https://github.com/ec928/ZenMusic/releases).
 2. Extract it to a folder of your choice (for example `C:\Apps\ZenMusic`).
 3. Run `ZenMusic.exe`.
 
-> **Where your data lives:** settings, playlists and the library cache are stored in `%LocalAppData%\ZenMusic`. To keep them inside the app folder instead (on a USB drive, say), create a `Data` folder or an empty `portable.marker` file next to `ZenMusic.exe`.
+> **Where your data lives:** settings, playlists and the library cache are stored in `%LocalAppData%\ZenMusic` (the Microsoft Store copy keeps its own isolated profile under `%LocalAppData%\Packages\`). To keep data inside the portable app folder instead (on a USB drive, say), create a `Data` folder or an empty `portable.marker` file next to `ZenMusic.exe`.
 >
-> **Windows SmartScreen:** the build is unsigned, so SmartScreen may show a prompt on first launch. Click **More info → Run anyway**.
+> **Windows SmartScreen:** the portable zip build is unsigned, so SmartScreen may show a prompt on first launch. Click **More info → Run anyway**.
 
 ---
 
@@ -91,6 +95,12 @@ Requires Windows 10/11 (x64), the .NET 8 SDK and the Windows App SDK build tools
 git clone https://github.com/ec928/ZenMusic.git
 cd ZenMusic
 dotnet build ZenMusic.csproj -c Release -p:Platform=x64
+```
+
+Build the unsigned Store MSIX package (`dist-msix\ZenMusic.msix`):
+
+```powershell
+.\tools\Build-Msix.ps1
 ```
 
 Run the tests:
