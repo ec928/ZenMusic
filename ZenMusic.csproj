@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsPackageType Condition="'$(WindowsPackageType)' == ''">None</WindowsPackageType>
     <SelfContained>true</SelfContained>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and '$(Platform)' == 'x64'">win-x64</RuntimeIdentifier>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and '$(Platform)' == 'x86'">win-x86</RuntimeIdentifier>
@@ -25,11 +25,15 @@
     <Product>ZenMusic</Product>
     <ApplicationIcon>ZenMusic.ico</ApplicationIcon>
 
-    <!-- Output straight to Bin\ without TFM or RID subfolders. -->
+    <!-- Output straight to Bin\ without TFM or RID subfolders (MSIX builds stage into dist-msix\stage\). -->
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
-    <OutputPath>Bin\</OutputPath>
-    <PublishDir>Bin\</PublishDir>
+    <OutputPath Condition="'$(WindowsPackageType)' != 'MSIX'">Bin\</OutputPath>
+    <PublishDir Condition="'$(WindowsPackageType)' != 'MSIX'">Bin\</PublishDir>
+    <OutputPath Condition="'$(WindowsPackageType)' == 'MSIX'">dist-msix\stage\</OutputPath>
+    <PublishDir Condition="'$(WindowsPackageType)' == 'MSIX'">dist-msix\stage\</PublishDir>
+    <AppxPackage Condition="'$(WindowsPackageType)' == 'MSIX'">true</AppxPackage>
+    <GenerateAppxPackageOnBuild Condition="'$(WindowsPackageType)' == 'MSIX'">false</GenerateAppxPackageOnBuild>
 
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <PublishReadyToRun Condition="'$(Configuration)' == 'Debug'">False</PublishReadyToRun>
@@ -80,6 +84,13 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="LICENSE">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(WindowsPackageType)' == 'MSIX'">
+    <AppxManifest Include="Package.appxmanifest" />
+    <Content Include="Assets\*.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

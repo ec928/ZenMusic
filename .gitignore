@@ -369,3 +369,10 @@ tests/*.cbz
 extensions/**/bundle/
 extensions/**/bin/
 extensions/**/obj/
+
+# MSIX & Store build outputs
+dist-msix/
+dist-storeart/
+*.msix
+*.msixbundle
+*.msixupload
