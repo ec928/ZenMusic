@@ -359,11 +359,17 @@ public sealed partial class MainWindow : Window
         MainTitleBar.SizeChanged += (_, _) => UpdateTitleBarPassthrough();
         MainTitleBar.LayoutUpdated += (_, _) => UpdateTitleBarPassthrough();
 
+        SelectedSyncedLyricsList.AddHandler(
+            UIElement.PointerWheelChangedEvent,
+            new PointerEventHandler(SelectedSyncedLyricsList_PointerWheelChanged),
+            true);
+
         AttachInspectorTextShadow(SelectedTitleText, SelectedTitleShadowHost);
         AttachInspectorTextShadow(SelectedArtistText, SelectedArtistShadowHost);
         AttachInspectorTextShadow(SelectedSpecsText, SelectedSpecsShadowHost);
         AttachInspectorTextShadow(SelectedPropertiesIcon, SelectedPropertiesShadowHost);
         ApplyInspectorScrim(0.35, Color.FromArgb(255, 10, 10, 14));
+        UpdateInspectorLyricsMaxHeight();
 
         Closed += (_, _) =>
         {
@@ -3651,8 +3657,10 @@ public sealed partial class MainWindow : Window
         _isInspectorHovered = true;
         if (InspectorCollapseBtn != null)
             InspectorCollapseBtn.Opacity = 0.92;
-        if (SelectedPropertiesBtn != null && _inspectorArtMode == 2)
-            SelectedPropertiesBtn.Visibility = Visibility.Visible;
+        if (InspectorArtPropertiesBtn != null && _inspectorArtMode == 1)
+            InspectorArtPropertiesBtn.Opacity = 0.95;
+        if (SelectedPropertiesBtn != null)
+            SelectedPropertiesBtn.Opacity = 1.0;
         if (SelectedRatingCell != null && _inspectorArtMode == 2)
             SelectedRatingCell.IsRowHovered = true;
     }
@@ -3662,8 +3670,10 @@ public sealed partial class MainWindow : Window
         _isInspectorHovered = false;
         if (InspectorCollapseBtn != null)
             InspectorCollapseBtn.Opacity = 0.0;
-        if (SelectedPropertiesBtn != null && _inspectorArtMode == 2)
-            SelectedPropertiesBtn.Visibility = Visibility.Collapsed;
+        if (InspectorArtPropertiesBtn != null && _inspectorArtMode == 1)
+            InspectorArtPropertiesBtn.Opacity = 0.55;
+        if (SelectedPropertiesBtn != null)
+            SelectedPropertiesBtn.Opacity = _inspectorArtMode == 2 ? 0.72 : 0.85;
         if (SelectedRatingCell != null)
             SelectedRatingCell.IsRowHovered = false;
     }
@@ -3704,6 +3714,7 @@ public sealed partial class MainWindow : Window
             RightPaneSplitter.CapturePointer(e.Pointer);
         }
         SelectedInspectorScroll.MaxHeight = Math.Clamp(_splitterStartHeight + delta, 130, 560);
+        UpdateInspectorLyricsMaxHeight();
     }
 
     private void RightPaneSplitter_PointerReleased(object sender, PointerRoutedEventArgs e)
@@ -4472,15 +4483,81 @@ public sealed partial class MainWindow : Window
         if (_selectedLrcLines.Count > 0 &&
             string.Equals(_selectedLyricsTrackPath, _engine.CurrentPath, StringComparison.OrdinalIgnoreCase))
         {
-            UpdateActiveLyricHighlight(_selectedLrcLines, SelectedSyncedLyricsList, ref _activeSelectedLrcIndex, pos);
+            bool allowAutoScroll = Environment.TickCount64 - _lastSelectedLyricsManualScrollTick > 4000;
+            UpdateActiveLyricHighlight(_selectedLrcLines, SelectedSyncedLyricsList, ref _activeSelectedLrcIndex, pos, allowAutoScroll);
         }
     }
 
-    private static void UpdateActiveLyricHighlight(
+    private long _lastSelectedLyricsManualScrollTick;
+
+    private static ScrollViewer? FindDescendantScrollViewer(DependencyObject root)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is ScrollViewer sv) return sv;
+            var found = FindDescendantScrollViewer(child);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private void UpdateInspectorLyricsMaxHeight()
+    {
+        if (SelectedInspectorScroll == null || SelectedSyncedLyricsList == null) return;
+        double inspectorH = SelectedInspectorScroll.MaxHeight;
+        if (double.IsNaN(inspectorH) || double.IsInfinity(inspectorH) || inspectorH <= 0) inspectorH = 212;
+        double heroH = _inspectorArtMode == 0 ? 96 : 212;
+        // If user dragged the splitter tall enough to show cover + lyrics together, fit lyrics cleanly below the cover;
+        // otherwise fit the entire synced lyrics pane inside the inspector viewport when scrolled down.
+        double targetMax = inspectorH >= heroH + 90
+            ? Math.Max(110, inspectorH - heroH - 22)
+            : Math.Max(120, inspectorH - 18);
+        SelectedSyncedLyricsList.MaxHeight = targetMax;
+    }
+
+    private void SelectedSyncedLyricsList_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
+    {
+        if (SelectedInspectorScroll == null) return;
+        _lastSelectedLyricsManualScrollTick = Environment.TickCount64;
+
+        int delta = e.GetCurrentPoint(SelectedInspectorScroll).Properties.MouseWheelDelta;
+        if (delta == 0) return;
+
+        var innerSv = FindDescendantScrollViewer(SelectedSyncedLyricsList);
+        double step = Math.Max(52.0, Math.Abs(delta) * 0.65);
+
+        if (delta > 0)
+        {
+            // Wheel UP: once inner lyrics hit the top (or have nothing to scroll), chain up to reveal the album cover.
+            bool innerAtTop = innerSv == null || innerSv.ScrollableHeight <= 0.5 || innerSv.VerticalOffset <= 0.5;
+            if (innerAtTop && SelectedInspectorScroll.VerticalOffset > 0.5)
+            {
+                double next = Math.Max(0.0, SelectedInspectorScroll.VerticalOffset - step);
+                SelectedInspectorScroll.ChangeView(null, next, null, disableAnimation: false);
+                e.Handled = true;
+            }
+        }
+        else
+        {
+            // Wheel DOWN: bring the entire lyrics box into view in the outer scroller first so lines aren't clipped off-screen.
+            if (SelectedInspectorScroll.ScrollableHeight > 0.5 &&
+                SelectedInspectorScroll.VerticalOffset < SelectedInspectorScroll.ScrollableHeight - 0.5)
+            {
+                double next = Math.Min(SelectedInspectorScroll.ScrollableHeight, SelectedInspectorScroll.VerticalOffset + step);
+                SelectedInspectorScroll.ChangeView(null, next, null, disableAnimation: false);
+                e.Handled = true;
+            }
+        }
+    }
+
+    private void UpdateActiveLyricHighlight(
         ObservableCollection<LrcDisplayLine> lines,
         ListView listView,
         ref int lastIndex,
-        TimeSpan pos)
+        TimeSpan pos,
+        bool allowAutoScroll = true)
     {
         if (lines.Count == 0) return;
         int idx = -1;
@@ -4495,8 +4572,47 @@ public sealed partial class MainWindow : Window
         if (idx >= 0 && idx < lines.Count)
         {
             lines[idx].IsActive = true;
-            listView.ScrollIntoView(lines[idx], ScrollIntoViewAlignment.Default);
+            if (allowAutoScroll)
+                ScrollLyricLineToCenter(listView, lines.Count, idx);
         }
+    }
+
+    /// <summary>
+    /// Scrolls only the ListView's own internal ScrollViewer so the active lyric stays centered in view
+    /// without bubbling BringIntoView into the outer SelectedInspectorScroll (which would yank the cover art off-screen).
+    /// </summary>
+    private void ScrollLyricLineToCenter(ListView listView, int totalCount, int idx)
+    {
+        if (totalCount <= 0 || idx < 0 || idx >= totalCount) return;
+        var innerSv = FindDescendantScrollViewer(listView);
+        if (innerSv == null || innerSv.ViewportHeight <= 1 || innerSv.ScrollableHeight <= 0.5) return;
+
+        if (listView.ContainerFromIndex(idx) is FrameworkElement container &&
+            listView.ItemsPanelRoot is UIElement panel &&
+            container.ActualHeight > 0)
+        {
+            double itemTop = container.TransformToVisual(panel).TransformPoint(new Point(0, 0)).Y;
+            double itemCenter = itemTop + container.ActualHeight * 0.5;
+            double targetY = Math.Clamp(itemCenter - innerSv.ViewportHeight * 0.5, 0.0, innerSv.ScrollableHeight);
+            innerSv.ChangeView(null, targetY, null, disableAnimation: false);
+            return;
+        }
+
+        // Fallback if target row is virtualized off-screen: jump to estimated center, then refine once realized.
+        double avgH = innerSv.ExtentHeight > 0 ? innerSv.ExtentHeight / totalCount : 24.0;
+        double estTarget = Math.Clamp((idx + 0.5) * avgH - innerSv.ViewportHeight * 0.5, 0.0, innerSv.ScrollableHeight);
+        innerSv.ChangeView(null, estTarget, null, disableAnimation: true);
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (listView.ContainerFromIndex(idx) is FrameworkElement realized &&
+                listView.ItemsPanelRoot is UIElement p &&
+                realized.ActualHeight > 0)
+            {
+                double top = realized.TransformToVisual(p).TransformPoint(new Point(0, 0)).Y;
+                double target = Math.Clamp(top + realized.ActualHeight * 0.5 - innerSv.ViewportHeight * 0.5, 0.0, innerSv.ScrollableHeight);
+                innerSv.ChangeView(null, target, null, disableAnimation: false);
+            }
+        });
     }
 
     private static string FormatTime(TimeSpan t) =>
@@ -5164,6 +5280,7 @@ public sealed partial class MainWindow : Window
             ApplyArtFallback(null, SelectedArtFallback, SelectedArtInitial);
             SelectedDiscPlaceholder.Visibility = Visibility.Visible;
             SelectedPropertiesBtn.IsEnabled = false;
+            InspectorArtPropertiesBtn.IsEnabled = false;
             UpdateSelectedRatingVisuals(null);
             UpdateSelectedLyricsPreview(string.Empty);
             return;
@@ -5174,6 +5291,7 @@ public sealed partial class MainWindow : Window
         SelectedCompactRatingCell.Visibility = Visibility.Visible;
         UpdateSelectedTrackLabels(track);
         SelectedPropertiesBtn.IsEnabled = true;
+        InspectorArtPropertiesBtn.IsEnabled = true;
         UpdateSelectedRatingVisuals(track.Rating);
         ApplyArtFallback(track.HasEmbeddedArt ? null : track, SelectedArtFallback, SelectedArtInitial);
         SelectedDiscPlaceholder.Visibility = track.HasEmbeddedArt ? Visibility.Visible : Visibility.Collapsed;
@@ -5287,6 +5405,8 @@ public sealed partial class MainWindow : Window
             SelectedTitleText.TextWrapping = TextWrapping.Wrap;
             SelectedCompactRatingSlot.Visibility = Visibility.Visible;
             SelectedInlineRatingSlot.Visibility = Visibility.Collapsed;
+            InspectorArtPropertiesBtn.Visibility = Visibility.Collapsed;
+            UpdateInspectorLyricsMaxHeight();
             ApplySelectedInfoTheme();
         }
         else if (_inspectorArtMode == 1)
@@ -5299,6 +5419,9 @@ public sealed partial class MainWindow : Window
             SelectedArtBorder.HorizontalAlignment = HorizontalAlignment.Stretch;
 
             SelectedInfoOverlay.Visibility = Visibility.Collapsed;
+            InspectorArtPropertiesBtn.Visibility = Visibility.Visible;
+            InspectorArtPropertiesBtn.Opacity = _isInspectorHovered ? 0.95 : 0.55;
+            UpdateInspectorLyricsMaxHeight();
         }
         else
         {
@@ -5321,7 +5444,9 @@ public sealed partial class MainWindow : Window
             SelectedTitleText.TextWrapping = TextWrapping.NoWrap;
             SelectedCompactRatingSlot.Visibility = Visibility.Collapsed;
             SelectedInlineRatingSlot.Visibility = Visibility.Visible;
+            InspectorArtPropertiesBtn.Visibility = Visibility.Collapsed;
             SelectedRatingCell.IsRowHovered = _isInspectorHovered;
+            UpdateInspectorLyricsMaxHeight();
             ApplySelectedInfoTheme();
         }
     }
@@ -5338,6 +5463,7 @@ public sealed partial class MainWindow : Window
         {
             SelectedInfoOverlay.RequestedTheme = ElementTheme.Default;
             SelectedPropertiesBtn.Visibility = Visibility.Visible;
+            SelectedPropertiesBtn.Opacity = _isInspectorHovered ? 1.0 : 0.85;
             SelectedTitleText.ClearValue(TextBlock.ForegroundProperty);
             SelectedArtistText.ClearValue(TextBlock.ForegroundProperty);
             SelectedSpecsText.ClearValue(TextBlock.ForegroundProperty);
@@ -5346,7 +5472,8 @@ public sealed partial class MainWindow : Window
         }
 
         SelectedInfoOverlay.RequestedTheme = ElementTheme.Dark;
-        SelectedPropertiesBtn.Visibility = _isInspectorHovered ? Visibility.Visible : Visibility.Collapsed;
+        SelectedPropertiesBtn.Visibility = Visibility.Visible;
+        SelectedPropertiesBtn.Opacity = _isInspectorHovered ? 1.0 : 0.72;
         SelectedTitleText.Foreground = DarkOverlayPrimaryBrush;
         SelectedArtistText.Foreground = DarkOverlayAccentBrush;
         SelectedSpecsText.Foreground = DarkOverlaySecondaryBrush;
@@ -5712,8 +5839,11 @@ public sealed partial class MainWindow : Window
     private async void SelectedPropertiesBtn_Click(object sender, RoutedEventArgs e)
     {
         var selected = GetSelectedTracks();
-        if (selected.Count == 0 && _inspectorTrack != null)
-            selected.Add(_inspectorTrack);
+        if (_inspectorTrack != null && (selected.Count <= 1 || !selected.Contains(_inspectorTrack)))
+        {
+            await OpenPropertiesDialogAsync(new[] { _inspectorTrack });
+            return;
+        }
         if (selected.Count > 0)
             await OpenPropertiesDialogAsync(selected);
     }
