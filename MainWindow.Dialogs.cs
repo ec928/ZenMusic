@@ -828,6 +828,22 @@ public sealed partial class MainWindow
             SettingsPanelHost.Content = BuildSettingsContent();
         };
 
+        var shortcutsBtn = new Button { Content = "View" };
+        var (shortcutsRow, _, _) = SettingsCard.Row("\uE765", "Keyboard shortcuts", "F1 — Playback, navigation and editing keys", shortcutsBtn);
+        shortcutsBtn.Click += async (_, _) =>
+        {
+            CloseSettingsPanel();
+            await ShowShortcutsHelpAsync();
+        };
+
+        var aboutBtn = new Button { Content = "About" };
+        var (aboutRow, _, _) = SettingsCard.Row("\uE946", "About ZenMusic", "Version, features and project links", aboutBtn);
+        aboutBtn.Click += async (_, _) =>
+        {
+            CloseSettingsPanel();
+            await ShowAboutDialogAsync();
+        };
+
         var panel = new StackPanel();
         panel.Children.Add(SettingsCard.Section("Speakers", first: true));
         panel.Children.Add(SettingsCard.CardWithDividers(
@@ -847,7 +863,7 @@ public sealed partial class MainWindow
             SettingsCard.Row("", "App theme", "Applies to the whole window", themeBox).Row,
             tintRow));
         panel.Children.Add(SettingsCard.Section("Library and application"));
-        panel.Children.Add(SettingsCard.Card(rescanRow, resetRow));
+        panel.Children.Add(SettingsCard.Card(rescanRow, resetRow, shortcutsRow, aboutRow));
 
         loading = false;
         return panel;
@@ -2470,47 +2486,83 @@ public sealed partial class MainWindow
         dlg.SetTint(_lastCoverTint.HasValue && TintScale > 0 ? PlaybarTintStop.Color : null);
         if (RootGrid.ActualWidth >= 860) dlg.UseWideLayout();
         await dlg.ShowAsync();
+        if (dlg.OpenShortcutsRequested)
+            await ShowShortcutsHelpAsync();
     }
 
     private async Task ShowShortcutsHelpAsync()
     {
-        (string Key, string Desc)[] items =
+        (string Group, (string Key, string Desc)[] Items)[] groups =
         {
-            ("Space", "Play / Pause"),
-            ("Enter", "Play selected song or queue item"),
-            ("Left / Right", "Seek 5s (Ctrl+Left/Right in Tile View)"),
-            ("Home / End", "Jump to start / end of track list"),
-            ("Ctrl+O", "Open music folder"),
-            ("Ctrl+F", "Focus search box"),
-            ("Ctrl+L", "Locate currently playing track"),
-            ("Ctrl+B / Tab", "Toggle Playlists, Queue & Inspector sidebar"),
-            ("Ctrl+M", "Toggle Mini Player"),
-            ("Ctrl+Z", "Undo last tag, rating, rename, or playlist deletion"),
-            ("F1", "Show keyboard shortcuts"),
-            ("F2", "Edit Song Properties & Lyrics (or Batch Properties)"),
-            ("F5", "Rescan current music folder"),
-            ("F11 / Esc", "Toggle / Exit Focus Visualizer Stage"),
-            ("Delete", "Remove from playlist or delete to Recycle Bin"),
-            ("A–Z / 0–9", "Type-to-jump in current track list")
+            ("Playback", new[]
+            {
+                ("Space", "Play / Pause"),
+                ("Enter", "Play selected song or queue item"),
+                ("Left / Right", "Seek 5s (Ctrl+Left/Right in Tile View)")
+            }),
+            ("Navigation & search", new[]
+            {
+                ("Ctrl+F", "Focus search box"),
+                ("Ctrl+L", "Locate currently playing track"),
+                ("Home / End", "Jump to start / end of track list"),
+                ("A–Z / 0–9", "Type-to-jump in current track list"),
+                ("Ctrl+O", "Open music folder")
+            }),
+            ("Library & editing", new[]
+            {
+                ("F2", "Edit Song Properties & Lyrics (or Batch Properties)"),
+                ("Ctrl+Z", "Undo last tag, rating, rename, or playlist deletion"),
+                ("Delete", "Remove from playlist or delete to Recycle Bin"),
+                ("F5", "Rescan current music folder")
+            }),
+            ("Views & help", new[]
+            {
+                ("Ctrl+B", "Toggle Playlists, Queue & Inspector sidebar"),
+                ("F11 / Esc", "Toggle / Exit Focus Visualizer Stage"),
+                ("Ctrl+M", "Toggle Mini Player"),
+                ("F1", "Show keyboard shortcuts")
+            })
         };
 
-        var rows = new List<FrameworkElement>();
-        foreach (var (key, desc) in items)
+        var stack = new StackPanel();
+        for (int g = 0; g < groups.Length; g++)
         {
-            var badge = new Border
+            var (groupTitle, items) = groups[g];
+            stack.Children.Add(SettingsCard.Section(groupTitle, first: g == 0));
+            var rows = new List<FrameworkElement>(items.Length);
+            foreach (var (key, desc) in items)
             {
-                Padding = new Thickness(8, 3, 8, 3),
-                CornerRadius = new CornerRadius(4),
-                Background = new SolidColorBrush(Color.FromArgb(26, 128, 128, 128)),
-                Child = new TextBlock { Text = key, FontSize = 11.5, FontWeight = FontWeights.SemiBold }
-            };
-            rows.Add(SettingsCard.Row("\uE765", desc, null, badge).Row);
+                var row = new Grid { ColumnSpacing = 12, MinHeight = 36, Padding = new Thickness(14, 6, 14, 6) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var label = new TextBlock
+                {
+                    Text = desc,
+                    FontSize = 13,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextWrapping = TextWrapping.Wrap
+                };
+                var badge = new Border
+                {
+                    Padding = new Thickness(8, 3, 8, 3),
+                    CornerRadius = new CornerRadius(4),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Background = new SolidColorBrush(Color.FromArgb(26, 128, 128, 128)),
+                    Child = new TextBlock { Text = key, FontSize = 11.5, FontWeight = FontWeights.SemiBold }
+                };
+                Grid.SetColumn(badge, 1);
+                row.Children.Add(label);
+                row.Children.Add(badge);
+                rows.Add(row);
+            }
+            stack.Children.Add(SettingsCard.Card(rows.ToArray()));
         }
 
         var dlg = new ContentDialog
         {
             Title = "Keyboard shortcuts",
-            Content = new ScrollViewer { Content = SettingsCard.Card(rows.ToArray()), MaxHeight = 460 },
+            Content = new ScrollViewer { Content = stack, MaxHeight = 480, Padding = new Thickness(0, 0, 12, 0) },
             CloseButtonText = "Close",
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = RootGrid.XamlRoot,

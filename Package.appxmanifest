@@ -8,7 +8,7 @@
   <Identity
     Name="ZenDevelopment.ZenMusicOfflineMusicPlayerOrganizer"
     Publisher="CN=7A78FE91-82F4-4B93-8556-7AD161523819"
-    Version="0.7.34.0" />
+    Version="0.7.35.0" />
 
   <Properties>
     <DisplayName>ZenMusic – Offline Music Player &amp; Organizer</DisplayName>

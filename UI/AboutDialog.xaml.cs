@@ -101,6 +101,14 @@ public sealed partial class AboutDialog : ContentDialog
         return v == null ? "unknown" : $"{v.Major}.{v.Minor}.{v.Build}";
     }
 
+    public bool OpenShortcutsRequested { get; private set; }
+
+    private void ShortcutsButton_Click(object sender, RoutedEventArgs e)
+    {
+        OpenShortcutsRequested = true;
+        this.Hide();
+    }
+
     private void ReportButton_Click(object sender, RoutedEventArgs e) => OpenUrl(NewIssueUrl);
 
     private void ProjectButton_Click(object sender, RoutedEventArgs e) => OpenUrl(RepositoryUrl);

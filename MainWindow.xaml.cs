@@ -1,11 +1,13 @@
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -15,6 +17,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -83,7 +86,6 @@ public sealed partial class MainWindow : Window
     private int _queueIndex = -1;
     private bool _isDraggingSeek;
     private bool _isUpdatingSeekSlider;
-    private DateTime _lastStarPointerUtc = DateTime.MinValue;
     private int _lastTitleBarPassthroughHash;
     private string? _selectedLyricsTrackPath;
     private int _inspectorArtMode = 2;
@@ -130,22 +132,9 @@ public sealed partial class MainWindow : Window
     private static readonly SolidColorBrush SortHeaderInactiveDarkBrush = new(Color.FromArgb(175, 255, 255, 255));
     private static readonly SolidColorBrush SortHeaderActiveLightBrush = new(Color.FromArgb(255, 20, 20, 20));
     private static readonly SolidColorBrush SortHeaderInactiveLightBrush = new(Color.FromArgb(168, 32, 32, 32));
-    private static readonly LinearGradientBrush InspectorOverlayBrush = new()
-    {
-        StartPoint = new Point(0.5, 0),
-        EndPoint = new Point(0.5, 1),
-        GradientStops =
-        {
-            new GradientStop { Color = Color.FromArgb(0, 0, 0, 0), Offset = 0.0 },
-            new GradientStop { Color = Color.FromArgb(0, 0, 0, 0), Offset = 0.20 },
-            new GradientStop { Color = Color.FromArgb(130, 8, 8, 8), Offset = 0.40 },
-            new GradientStop { Color = Color.FromArgb(168, 8, 8, 8), Offset = 1.0 }
-        }
-    };
     private static readonly SolidColorBrush DarkOverlayPrimaryBrush = new(Color.FromArgb(255, 245, 245, 245));
     private static readonly SolidColorBrush DarkOverlaySecondaryBrush = new(Color.FromArgb(255, 212, 212, 212));
     private static readonly SolidColorBrush DarkOverlayAccentBrush = new(Color.FromArgb(255, 255, 204, 72));
-    private static readonly SolidColorBrush DarkOverlayStarBgBrush = new(Color.FromArgb(95, 255, 255, 255));
 
     public static Visibility NowPlayingVis(bool isNowPlaying) => isNowPlaying ? Visibility.Visible : Visibility.Collapsed;
     public static Visibility NotNowPlayingVis(bool isNowPlaying) => isNowPlaying ? Visibility.Collapsed : Visibility.Visible;
@@ -366,11 +355,15 @@ public sealed partial class MainWindow : Window
         SeekSlider.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(SeekSlider_PointerPressed), true);
         SeekSlider.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(SeekSlider_PointerReleased), true);
         SeekSlider.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(SeekSlider_PointerReleased), true);
-        foreach (var starBtn in new[] { StarBtn1, StarBtn2, StarBtn3, StarBtn4, StarBtn5 })
-            starBtn.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(StarBtn_PointerPressed), true);
 
         MainTitleBar.SizeChanged += (_, _) => UpdateTitleBarPassthrough();
         MainTitleBar.LayoutUpdated += (_, _) => UpdateTitleBarPassthrough();
+
+        AttachInspectorTextShadow(SelectedTitleText, SelectedTitleShadowHost);
+        AttachInspectorTextShadow(SelectedArtistText, SelectedArtistShadowHost);
+        AttachInspectorTextShadow(SelectedSpecsText, SelectedSpecsShadowHost);
+        AttachInspectorTextShadow(SelectedPropertiesIcon, SelectedPropertiesShadowHost);
+        ApplyInspectorScrim(0.35, Color.FromArgb(255, 10, 10, 14));
 
         Closed += (_, _) =>
         {
@@ -2342,13 +2335,13 @@ public sealed partial class MainWindow : Window
     private void HeaderDetailBtn_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
         if (HeaderDetailChevron != null)
-            HeaderDetailChevron.Opacity = 0.72;
+            HeaderDetailChevron.Opacity = 0.85;
     }
 
     private void HeaderDetailBtn_PointerExited(object sender, PointerRoutedEventArgs e)
     {
         if (HeaderDetailChevron != null)
-            HeaderDetailChevron.Opacity = 0;
+            HeaderDetailChevron.Opacity = 0.45;
     }
 
     private void UpdateSortHeaders()
@@ -2708,6 +2701,8 @@ public sealed partial class MainWindow : Window
     {
         string? playingPath = _activePlayingPathForLyrics ?? _engine.CurrentPath;
         bool hasPath = !string.IsNullOrEmpty(playingPath);
+        if (RightListPlayBtn != null)
+            RightListPlayBtn.Visibility = _editingPlaylist != null ? Visibility.Visible : Visibility.Collapsed;
 
         bool prevSuppress = _suppressSelectionChanged;
         _suppressSelectionChanged = true;
@@ -3556,7 +3551,7 @@ public sealed partial class MainWindow : Window
     private void RightPaneSplitter_PointerExited(object sender, PointerRoutedEventArgs e)
     {
         if (RightPaneSplitterHandle != null && !_isDraggingSplitter)
-            RightPaneSplitterHandle.Opacity = 0.38;
+            RightPaneSplitterHandle.Opacity = 0.52;
     }
 
     private void RightPaneSplitter_Tapped(object sender, TappedRoutedEventArgs e)
@@ -3604,16 +3599,73 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private bool _isInspectorHovered;
+    private readonly List<ContainerVisual> _inspectorShadowVisuals = new(4);
+
+    private void AttachInspectorTextShadow(TextBlock text, FrameworkElement host)
+    {
+        try
+        {
+            var compositor = ElementCompositionPreview.GetElementVisual(host).Compositor;
+            var container = compositor.CreateContainerVisual();
+
+            var tightShadow = compositor.CreateDropShadow();
+            tightShadow.Color = Color.FromArgb(242, 0, 0, 0);
+            tightShadow.BlurRadius = 2.6f;
+            tightShadow.Offset = new Vector3(0f, 0.5f, 0f);
+            tightShadow.Mask = text.GetAlphaMask();
+            var tightSprite = compositor.CreateSpriteVisual();
+            tightSprite.Shadow = tightShadow;
+
+            var softShadow = compositor.CreateDropShadow();
+            softShadow.Color = Color.FromArgb(165, 0, 0, 0);
+            softShadow.BlurRadius = 6.0f;
+            softShadow.Offset = new Vector3(0f, 1.5f, 0f);
+            softShadow.Mask = text.GetAlphaMask();
+            var softSprite = compositor.CreateSpriteVisual();
+            softSprite.Shadow = softShadow;
+
+            container.Children.InsertAtTop(softSprite);
+            container.Children.InsertAtTop(tightSprite);
+            container.Opacity = _inspectorArtMode == 2 ? 1f : 0f;
+
+            void SyncSize(double w, double h)
+            {
+                if (w <= 0 || h <= 0) return;
+                var sz = new Vector2((float)w, (float)h);
+                tightSprite.Size = sz;
+                softSprite.Size = sz;
+            }
+
+            SyncSize(text.ActualWidth, text.ActualHeight);
+            text.SizeChanged += (_, e) => SyncSize(e.NewSize.Width, e.NewSize.Height);
+
+            ElementCompositionPreview.SetElementChildVisual(host, container);
+            _inspectorShadowVisuals.Add(container);
+        }
+        catch { }
+    }
+
     private void SelectedInspectorHost_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
+        _isInspectorHovered = true;
         if (InspectorCollapseBtn != null)
             InspectorCollapseBtn.Opacity = 0.92;
+        if (SelectedPropertiesBtn != null && _inspectorArtMode == 2)
+            SelectedPropertiesBtn.Visibility = Visibility.Visible;
+        if (SelectedRatingCell != null && _inspectorArtMode == 2)
+            SelectedRatingCell.IsRowHovered = true;
     }
 
     private void SelectedInspectorHost_PointerExited(object sender, PointerRoutedEventArgs e)
     {
+        _isInspectorHovered = false;
         if (InspectorCollapseBtn != null)
             InspectorCollapseBtn.Opacity = 0.0;
+        if (SelectedPropertiesBtn != null && _inspectorArtMode == 2)
+            SelectedPropertiesBtn.Visibility = Visibility.Collapsed;
+        if (SelectedRatingCell != null)
+            SelectedRatingCell.IsRowHovered = false;
     }
 
     private void InspectorCollapseBtn_Click(object sender, RoutedEventArgs e) => SetInspectorCollapsed(true);
@@ -4122,8 +4174,8 @@ public sealed partial class MainWindow : Window
         // Fade out, swap colour, fade in (the layers carry an OpacityTransition).
         int ticket = ++_coverTintTicket;
         // The list gets a lighter wash than the chrome so rows stay easy to read.
-        byte canvasNear = cover.HasValue ? Scaled(light ? 0x1C : 0x34) : (byte)0;
-        byte canvasFar = cover.HasValue ? Scaled(light ? 0x06 : 0x0C) : (byte)0;
+        byte canvasNear = cover.HasValue ? Scaled(light ? 0x1A : 0x26) : (byte)0;
+        byte canvasFar = cover.HasValue ? Scaled(light ? 0x05 : 0x08) : (byte)0;
 
         if (fade)
         {
@@ -5102,7 +5154,9 @@ public sealed partial class MainWindow : Window
         {
             ApplySelectedInfoTheme();
             _selectedLyricsTrackPath = null;
-            SelectedRatingPanel.Visibility = Visibility.Visible;
+            SelectedRatingCell.Visibility = Visibility.Collapsed;
+            SelectedCompactRatingCell.Visibility = Visibility.Collapsed;
+            SelectedContextBadge.Visibility = Visibility.Collapsed;
             SelectedTitleText.Text = "No track selected";
             SelectedArtistText.Text = string.Empty;
             SelectedSpecsText.Text = string.Empty;
@@ -5116,7 +5170,8 @@ public sealed partial class MainWindow : Window
         }
         _selectedLyricsTrackPath = track.Path;
         SelectedInspectorScroll.ChangeView(null, 0, null, true);
-        SelectedRatingPanel.Visibility = Visibility.Visible;
+        SelectedRatingCell.Visibility = Visibility.Visible;
+        SelectedCompactRatingCell.Visibility = Visibility.Visible;
         UpdateSelectedTrackLabels(track);
         SelectedPropertiesBtn.IsEnabled = true;
         UpdateSelectedRatingVisuals(track.Rating);
@@ -5135,9 +5190,16 @@ public sealed partial class MainWindow : Window
 
     private void UpdateSelectedTrackLabels(TrackItem track)
     {
+        string? playingPath = _activePlayingPathForLyrics ?? _engine.CurrentPath;
+        bool differsFromPlaying = !string.IsNullOrEmpty(playingPath)
+            && !string.Equals(track.Path, playingPath, StringComparison.OrdinalIgnoreCase);
+        SelectedContextBadge.Visibility = differsFromPlaying ? Visibility.Visible : Visibility.Collapsed;
         SelectedTitleText.Text = track.DisplayTitle;
         SelectedArtistText.Text = track.Artist;
-        string codecInfo = $"{track.Codec} {track.BitrateText}".Trim();
+        string codec = string.Equals(track.Codec, "MP3", StringComparison.OrdinalIgnoreCase)
+            ? string.Empty
+            : track.Codec;
+        string codecInfo = $"{codec} {track.BitrateText}".Trim();
         var parts = new List<string>(3);
         if (!string.IsNullOrWhiteSpace(track.DurationText)) parts.Add(track.DurationText);
         if (!string.IsNullOrWhiteSpace(codecInfo)) parts.Add(codecInfo);
@@ -5184,17 +5246,6 @@ public sealed partial class MainWindow : Window
         _settings.Save();
     }
 
-    private void SelectedInfoOverlay_Tapped(object sender, TappedRoutedEventArgs e)
-    {
-        if (_inspectorArtMode != 2) return;
-        if (IsInsideButton(e.OriginalSource as DependencyObject)) return;
-        _inspectorArtMode = 0;
-        _settings.InspectorArtMode = _inspectorArtMode;
-        ApplyInspectorArtMode();
-        _settings.Save();
-        e.Handled = true;
-    }
-
     private static bool IsInsideButton(DependencyObject? source)
     {
         while (source != null)
@@ -5231,6 +5282,11 @@ public sealed partial class MainWindow : Window
             SelectedInfoOverlay.Background = TransparentRowBrush;
             SelectedInfoOverlay.Padding = new Thickness(0);
             SelectedInfoOverlay.CornerRadius = new CornerRadius(0);
+            SelectedInfoContent.Padding = new Thickness(0);
+            SelectedTitleText.MaxLines = 2;
+            SelectedTitleText.TextWrapping = TextWrapping.Wrap;
+            SelectedCompactRatingSlot.Visibility = Visibility.Visible;
+            SelectedInlineRatingSlot.Visibility = Visibility.Collapsed;
             ApplySelectedInfoTheme();
         }
         else if (_inspectorArtMode == 1)
@@ -5257,36 +5313,78 @@ public sealed partial class MainWindow : Window
             Grid.SetColumn(SelectedInfoOverlay, 0);
             Grid.SetColumnSpan(SelectedInfoOverlay, 2);
             SelectedInfoOverlay.VerticalAlignment = VerticalAlignment.Bottom;
-            SelectedInfoOverlay.Padding = new Thickness(8, 26, 8, 6);
+            SelectedInfoOverlay.Background = TransparentRowBrush;
+            SelectedInfoOverlay.Padding = new Thickness(0);
             SelectedInfoOverlay.CornerRadius = new CornerRadius(0, 0, 8, 8);
+            SelectedInfoContent.Padding = new Thickness(9, 26, 9, 6);
+            SelectedTitleText.MaxLines = 1;
+            SelectedTitleText.TextWrapping = TextWrapping.NoWrap;
+            SelectedCompactRatingSlot.Visibility = Visibility.Collapsed;
+            SelectedInlineRatingSlot.Visibility = Visibility.Visible;
+            SelectedRatingCell.IsRowHovered = _isInspectorHovered;
             ApplySelectedInfoTheme();
         }
     }
 
     private void ApplySelectedInfoTheme()
     {
-        if (_inspectorArtMode != 2)
+        bool overlay = _inspectorArtMode == 2;
+        SelectedOverlayRadialScrim.Visibility = overlay ? Visibility.Visible : Visibility.Collapsed;
+        SelectedOverlayLipScrim.Visibility = overlay ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var shadow in _inspectorShadowVisuals)
+            shadow.Opacity = overlay ? 1f : 0f;
+
+        if (!overlay)
         {
             SelectedInfoOverlay.RequestedTheme = ElementTheme.Default;
+            SelectedPropertiesBtn.Visibility = Visibility.Visible;
             SelectedTitleText.ClearValue(TextBlock.ForegroundProperty);
             SelectedArtistText.ClearValue(TextBlock.ForegroundProperty);
             SelectedSpecsText.ClearValue(TextBlock.ForegroundProperty);
-            SelectedPropertiesIcon.ClearValue(FontIcon.ForegroundProperty);
-            SelectedClearRatingIcon.ClearValue(FontIcon.ForegroundProperty);
-            foreach (var bg in new[] { StarBg1, StarBg2, StarBg3, StarBg4, StarBg5 })
-                bg.ClearValue(TextBlock.ForegroundProperty);
+            SelectedPropertiesIcon.ClearValue(TextBlock.ForegroundProperty);
             return;
         }
 
         SelectedInfoOverlay.RequestedTheme = ElementTheme.Dark;
-        SelectedInfoOverlay.Background = InspectorOverlayBrush;
+        SelectedPropertiesBtn.Visibility = _isInspectorHovered ? Visibility.Visible : Visibility.Collapsed;
         SelectedTitleText.Foreground = DarkOverlayPrimaryBrush;
         SelectedArtistText.Foreground = DarkOverlayAccentBrush;
         SelectedSpecsText.Foreground = DarkOverlaySecondaryBrush;
         SelectedPropertiesIcon.Foreground = DarkOverlayPrimaryBrush;
-        SelectedClearRatingIcon.Foreground = DarkOverlaySecondaryBrush;
-        foreach (var bg in new[] { StarBg1, StarBg2, StarBg3, StarBg4, StarBg5 })
-            bg.Foreground = DarkOverlayStarBgBrush;
+    }
+
+    private void ApplyInspectorScrim(double bottomLuminance, Color deepTint)
+    {
+        if (SelectedOverlayRadialScrim == null || SelectedOverlayLipScrim == null) return;
+        double t = Math.Clamp((bottomLuminance - 0.18) / 0.47, 0.0, 1.0);
+        double maxLeft = 58.0 + (142.0 - 58.0) * t;
+        double maxLip = 44.0 + (96.0 - 44.0) * t;
+
+        byte A(double v) => (byte)Math.Clamp(Math.Round(v), 0, 255);
+        byte r = deepTint.R, g = deepTint.G, b = deepTint.B;
+
+        var radial = new RadialGradientBrush
+        {
+            Center = new Point(0.10, 0.98),
+            GradientOrigin = new Point(0.10, 0.98),
+            RadiusX = 0.88,
+            RadiusY = 0.94
+        };
+        radial.GradientStops.Add(new GradientStop { Color = Color.FromArgb(A(maxLeft), r, g, b), Offset = 0.0 });
+        radial.GradientStops.Add(new GradientStop { Color = Color.FromArgb(A(maxLeft * 0.72), r, g, b), Offset = 0.36 });
+        radial.GradientStops.Add(new GradientStop { Color = Color.FromArgb(A(maxLeft * 0.28), r, g, b), Offset = 0.68 });
+        radial.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0, r, g, b), Offset = 1.0 });
+        SelectedOverlayRadialScrim.Background = radial;
+
+        var lip = new LinearGradientBrush
+        {
+            StartPoint = new Point(0.5, 0.36),
+            EndPoint = new Point(0.5, 1.0)
+        };
+        lip.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0, r, g, b), Offset = 0.0 });
+        lip.GradientStops.Add(new GradientStop { Color = Color.FromArgb(A(maxLip * 0.32), r, g, b), Offset = 0.52 });
+        lip.GradientStops.Add(new GradientStop { Color = Color.FromArgb(A(maxLip), r, g, b), Offset = 1.0 });
+        SelectedOverlayLipScrim.Background = lip;
     }
 
     private async Task LoadSelectedLyricsAsync(string path)
@@ -5334,13 +5432,13 @@ public sealed partial class MainWindow : Window
                     rects.Add(new RectInt32(x, y, w, h));
             }
 
+            AddElementRect(BrandMenuBtn);
             AddElementRect(FoldersMenuBtn);
             AddElementRect(HygieneBtn);
             AddElementRect(SearchHostGrid);
             AddElementRect(BrowseBtn);
             AddElementRect(ViewToggleBtn);
             AddElementRect(SettingsBtn);
-            AddElementRect(InfoBtn);
 
             // Ensure tall ContentDialogs or open Flyouts overlapping the top 44px receive pointer input cleanly.
             foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot))
@@ -5435,10 +5533,78 @@ public sealed partial class MainWindow : Window
     private async Task LoadArtAsync(string path, params Image[] targets)
     {
         byte[]? bytes = await Task.Run(() => MusicLibrary.ReadEmbeddedArtBytes(path));
-        if (targets.Contains(SelectedArtImage) && !string.Equals(_selectedLyricsTrackPath, path, StringComparison.OrdinalIgnoreCase))
+        bool forInspector = targets.Contains(SelectedArtImage);
+        if (forInspector && !string.Equals(_selectedLyricsTrackPath, path, StringComparison.OrdinalIgnoreCase))
             return;
         await SetImageFromBytesAsync(bytes, targets);
         foreach (var img in targets) img.Opacity = 1;
+
+        if (forInspector)
+        {
+            if (bytes is { Length: > 0 })
+            {
+                var (lum, deepTint) = await ComputeBottomStripStatsAsync(bytes);
+                if (string.Equals(_selectedLyricsTrackPath, path, StringComparison.OrdinalIgnoreCase))
+                    ApplyInspectorScrim(lum, deepTint);
+            }
+            else if (_inspectorTrack != null)
+            {
+                var fb = FallbackTintFor(_inspectorTrack);
+                ApplyInspectorScrim(0.30, Color.FromArgb(255,
+                    (byte)Math.Clamp((int)(fb.R * 0.10), 6, 26),
+                    (byte)Math.Clamp((int)(fb.G * 0.10), 6, 26),
+                    (byte)Math.Clamp((int)(fb.B * 0.12), 6, 28)));
+            }
+        }
+    }
+
+    private static async Task<(double Luminance, Color DeepTint)> ComputeBottomStripStatsAsync(byte[] bytes)
+    {
+        Color fallback = Color.FromArgb(255, 10, 10, 14);
+        try
+        {
+            using var stream = new InMemoryRandomAccessStream();
+            using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
+            {
+                writer.WriteBytes(bytes);
+                await writer.StoreAsync();
+                writer.DetachStream();
+            }
+            stream.Seek(0);
+            var decoder = await BitmapDecoder.CreateAsync(stream);
+            var pixelData = await decoder.GetPixelDataAsync(
+                BitmapPixelFormat.Bgra8,
+                BitmapAlphaMode.Premultiplied,
+                new BitmapTransform { ScaledWidth = 16, ScaledHeight = 16, InterpolationMode = BitmapInterpolationMode.Linear },
+                ExifOrientationMode.IgnoreExifOrientation,
+                ColorManagementMode.DoNotColorManage);
+            byte[] pixels = pixelData.DetachPixelData();
+
+            double rSum = 0, gSum = 0, bSum = 0;
+            int count = 0;
+            // Bottom ~31% of the 16x16 grid (rows 11..15)
+            for (int y = 11; y < 16; y++)
+            {
+                for (int x = 0; x < 16; x++)
+                {
+                    int idx = (y * 16 + x) * 4;
+                    if (idx + 3 >= pixels.Length) continue;
+                    bSum += pixels[idx];
+                    gSum += pixels[idx + 1];
+                    rSum += pixels[idx + 2];
+                    count++;
+                }
+            }
+            if (count == 0) return (0.35, fallback);
+            double r = rSum / count, g = gSum / count, b = bSum / count;
+            double lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+            var deepTint = Color.FromArgb(255,
+                (byte)Math.Clamp((int)(r * 0.10), 6, 26),
+                (byte)Math.Clamp((int)(g * 0.10), 6, 26),
+                (byte)Math.Clamp((int)(b * 0.12), 6, 28));
+            return (lum, deepTint);
+        }
+        catch { return (0.35, fallback); }
     }
 
     private static async Task<Color> ComputeDominantAccentColorAsync(byte[]? bytes)
@@ -5513,33 +5679,8 @@ public sealed partial class MainWindow : Window
         foreach (var img in targets) img.Source = bmp;
     }
 
-    private void StarBtn_PointerPressed(object sender, PointerRoutedEventArgs e)
-    {
-        if (sender is not Button btn || !int.TryParse(btn.Tag?.ToString(), out int starIndex)) return;
-        var pt = e.GetCurrentPoint(btn);
-        if (!pt.Properties.IsLeftButtonPressed) return;
-        double x = pt.Position.X;
-        double width = btn.ActualWidth > 0 ? btn.ActualWidth : 20.0;
-        double rating = x < width * 0.5 ? starIndex - 0.5 : starIndex;
-        _lastStarPointerUtc = DateTime.UtcNow;
-        var current = (GetPrimarySelectedTrack() ?? _inspectorTrack)?.Rating;
-        ApplyRatingToCard(Nullable.Equals(current, rating) ? null : rating);
-    }
-
-    private void RateStarBtn_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button btn || !double.TryParse(btn.Tag?.ToString(), out double stars)) return;
-        if (stars <= 0)
-        {
-            ApplyRatingToCard(null);
-            return;
-        }
-        if ((DateTime.UtcNow - _lastStarPointerUtc).TotalMilliseconds > 300)
-        {
-            var current = (GetPrimarySelectedTrack() ?? _inspectorTrack)?.Rating;
-            ApplyRatingToCard(Nullable.Equals(current, stars) ? null : stars);
-        }
-    }
+    private void SelectedRatingCell_RatingSelected(object? sender, double? newRating)
+        => ApplyRatingToCard(newRating);
 
     // The card's stars rate the selection, or the playing track it is showing when nothing is selected.
     private void ApplyRatingToCard(double? value)
@@ -5562,29 +5703,10 @@ public sealed partial class MainWindow : Window
 
     private void UpdateSelectedRatingVisuals(double? rating)
     {
-        var fills = new[] { StarFillHost1, StarFillHost2, StarFillHost3, StarFillHost4, StarFillHost5 };
-        double r = rating ?? 0;
-        if (SelectedClearRatingBtn != null)
-            SelectedClearRatingBtn.Visibility = r > 0 ? Visibility.Visible : Visibility.Collapsed;
-        for (int i = 0; i < fills.Length; i++)
-        {
-            double threshold = i + 1;
-            if (r >= threshold)
-            {
-                fills[i].Visibility = Visibility.Visible;
-                fills[i].Clip = null;
-            }
-            else if (r >= threshold - 0.5)
-            {
-                fills[i].Visibility = Visibility.Visible;
-                fills[i].Clip = new RectangleGeometry { Rect = new Rect(0, 0, 7, 16) };
-            }
-            else
-            {
-                fills[i].Visibility = Visibility.Collapsed;
-                fills[i].Clip = null;
-            }
-        }
+        if (SelectedRatingCell != null)
+            SelectedRatingCell.Value = rating;
+        if (SelectedCompactRatingCell != null)
+            SelectedCompactRatingCell.Value = rating;
     }
 
     private async void SelectedPropertiesBtn_Click(object sender, RoutedEventArgs e)
@@ -6866,7 +6988,7 @@ public sealed partial class MainWindow : Window
             e.Handled = true;
             await PerformUndoAsync();
         }
-        else if ((ctrl && e.Key == VirtualKey.B) || (e.Key == VirtualKey.Tab && !inTextBox && !ctrl && !alt))
+        else if (ctrl && e.Key == VirtualKey.B)
         {
             e.Handled = true;
             RightPaneToggleBtn_Click(sender, e);

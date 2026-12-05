@@ -131,15 +131,17 @@
             </StackPanel>
         </ScrollViewer>
 
-        <Grid Grid.Row="1" ColumnSpacing="10">
+        <Grid Grid.Row="1" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
-            <Button Grid.Column="0" Content="Report a problem" HorizontalAlignment="Stretch" Click="ReportButton_Click"/>
-            <Button Grid.Column="1" Content="View on GitHub" HorizontalAlignment="Stretch" Click="ProjectButton_Click"/>
-            <Button x:Name="CloseAboutBtn" Grid.Column="2" Content="Close" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" Click="CloseButton_Click"/>
+            <Button Grid.Column="0" Content="Shortcuts (F1)" HorizontalAlignment="Stretch" Click="ShortcutsButton_Click"/>
+            <Button Grid.Column="1" Content="Report issue" HorizontalAlignment="Stretch" Click="ReportButton_Click"/>
+            <Button Grid.Column="2" Content="GitHub" HorizontalAlignment="Stretch" Click="ProjectButton_Click"/>
+            <Button x:Name="CloseAboutBtn" Grid.Column="3" Content="Close" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" Click="CloseButton_Click"/>
         </Grid>
     </Grid>
 </ContentDialog>

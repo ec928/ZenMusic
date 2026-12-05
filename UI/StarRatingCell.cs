@@ -1,9 +1,12 @@
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using System;
+using System.Numerics;
 using Windows.Foundation;
 using Windows.UI;
 
@@ -25,10 +28,26 @@ public sealed class StarRatingCell : Grid
     private static readonly SolidColorBrush LightHoverBrush = new(Color.FromArgb(225, 180, 83, 9));
 
     private readonly TextBlock[] _bgs = new TextBlock[5];
+    private readonly Border[] _shadowHosts = new Border[5];
+    private readonly ContainerVisual?[] _shadowVisuals = new ContainerVisual?[5];
     private readonly TextBlock[] _fills = new TextBlock[5];
     private readonly Grid[] _fillHosts = new Grid[5];
     private double? _hoverValue;
     private bool _forceDarkPalette;
+    private bool _dropShadow;
+
+    /// <summary>Adds a tight per-glyph dark drop shadow behind each star for legibility over bright album art.</summary>
+    public bool DropShadow
+    {
+        get => _dropShadow;
+        set
+        {
+            if (_dropShadow == value) return;
+            _dropShadow = value;
+            if (value) EnsureStarShadows();
+            UpdateVisuals();
+        }
+    }
 
     public bool ForceDarkPalette
     {
@@ -109,19 +128,34 @@ public sealed class StarRatingCell : Grid
         {
             ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(StarWidth) });
 
+            var bgWrap = new Grid
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            var shadowHost = new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch,
+                IsHitTestVisible = false
+            };
             var bg = new TextBlock
             {
                 Text = "★",
                 FontSize = 12,
                 Foreground = DarkDimBrush,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch,
                 IsHitTestVisible = false
             };
             // Screen readers get one "Rating" name for the cell, not ten star glyphs.
             AutomationProperties.SetAccessibilityView(bg, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-            SetColumn(bg, i);
-            Children.Add(bg);
+            bgWrap.Children.Add(shadowHost);
+            bgWrap.Children.Add(bg);
+            SetColumn(bgWrap, i);
+            Children.Add(bgWrap);
+            _shadowHosts[i] = shadowHost;
             _bgs[i] = bg;
 
             var fill = new TextBlock
@@ -193,6 +227,55 @@ public sealed class StarRatingCell : Grid
         RatingSelected?.Invoke(this, next);
     }
 
+    private void EnsureStarShadows()
+    {
+        for (int i = 0; i < 5; i++)
+        {
+            if (_shadowVisuals[i] != null) continue;
+            try
+            {
+                var host = _shadowHosts[i];
+                var text = _bgs[i];
+                var compositor = ElementCompositionPreview.GetElementVisual(host).Compositor;
+                var container = compositor.CreateContainerVisual();
+
+                var tightShadow = compositor.CreateDropShadow();
+                tightShadow.Color = Color.FromArgb(245, 0, 0, 0);
+                tightShadow.BlurRadius = 2.6f;
+                tightShadow.Offset = new Vector3(0f, 0.5f, 0f);
+                tightShadow.Mask = text.GetAlphaMask();
+                var tightSprite = compositor.CreateSpriteVisual();
+                tightSprite.Shadow = tightShadow;
+
+                var softShadow = compositor.CreateDropShadow();
+                softShadow.Color = Color.FromArgb(175, 0, 0, 0);
+                softShadow.BlurRadius = 5.5f;
+                softShadow.Offset = new Vector3(0f, 1.5f, 0f);
+                softShadow.Mask = text.GetAlphaMask();
+                var softSprite = compositor.CreateSpriteVisual();
+                softSprite.Shadow = softShadow;
+
+                container.Children.InsertAtTop(softSprite);
+                container.Children.InsertAtTop(tightSprite);
+
+                void SyncSize(double w, double h)
+                {
+                    if (w <= 0 || h <= 0) return;
+                    var sz = new Vector2((float)w, (float)h);
+                    tightSprite.Size = sz;
+                    softSprite.Size = sz;
+                }
+
+                SyncSize(text.ActualWidth, text.ActualHeight);
+                text.SizeChanged += (_, e) => SyncSize(e.NewSize.Width, e.NewSize.Height);
+
+                ElementCompositionPreview.SetElementChildVisual(host, container);
+                _shadowVisuals[i] = container;
+            }
+            catch { }
+        }
+    }
+
     private void UpdateVisuals()
     {
         bool useDark = _forceDarkPalette || ActualTheme != ElementTheme.Light;
@@ -205,15 +288,17 @@ public sealed class StarRatingCell : Grid
             : "Not rated");
 
         double r = _hoverValue ?? Value ?? 0;
+        bool hideEmpty = _hideUnratedWhenIdle && r <= 0 && !_isRowHovered && !_hoverValue.HasValue;
         var brush = _hoverValue.HasValue ? hover
             : (_quiet && !_isRowHovered) ? (useDark ? DarkQuietBrush : LightQuietBrush)
             : active;
         for (int i = 0; i < 5; i++)
         {
             _bgs[i].Foreground = dim;
-            _bgs[i].Visibility = Visibility.Visible;
+            _bgs[i].Visibility = hideEmpty ? Visibility.Collapsed : Visibility.Visible;
             _fills[i].Foreground = brush;
             double threshold = i + 1;
+            bool hasFill = r >= threshold - 0.5;
             if (r >= threshold)
             {
                 _fillHosts[i].Visibility = Visibility.Visible;
@@ -229,6 +314,8 @@ public sealed class StarRatingCell : Grid
                 _fillHosts[i].Visibility = Visibility.Collapsed;
                 _fillHosts[i].Clip = null;
             }
+            if (_shadowVisuals[i] is { } sv)
+                sv.Opacity = (_dropShadow && !hideEmpty) ? (hasFill ? 1f : 0.45f) : 0f;
         }
     }
 }
