@@ -853,6 +853,7 @@ public sealed partial class MainWindow : Window
         UpdateShuffleButtonVisual();
         UpdateRepeatButtonVisual();
         UpdateRightPaneButtonVisual();
+        UpdateViewModeSegmentVisuals();
         SyncVisualizerStageVisibility();
         if (TableHeaderGrid != null)
             UpdateSortHeaders();
@@ -1123,8 +1124,28 @@ public sealed partial class MainWindow : Window
         TableHeaderGrid.Visibility = Visibility.Visible;
         ApplyColumnWidths();
         UpdateSortHeaders();
-        ViewToggleIcon.Glyph = isGrid ? "\uE8FD" : "\uE80A";
-        ToolTipService.SetToolTip(ViewToggleBtn, isGrid ? "Switch to Track Table" : "Switch to Tile View");
+        UpdateViewModeSegmentVisuals();
+    }
+
+    private void UpdateViewModeSegmentVisuals()
+    {
+        if (ListViewModeBtn == null || TileViewModeBtn == null) return;
+        bool isLight = RootGrid.RequestedTheme == ElementTheme.Light;
+        bool isGrid = IsTileMode;
+
+        var activeBg = new SolidColorBrush(isLight ? Color.FromArgb(204, 255, 255, 255) : Color.FromArgb(38, 255, 255, 255));
+        var activeBorder = new SolidColorBrush(isLight ? Color.FromArgb(26, 0, 0, 0) : Color.FromArgb(30, 255, 255, 255));
+        var transparent = new SolidColorBrush(Colors.Transparent);
+        var activeFg = new SolidColorBrush(isLight ? Color.FromArgb(255, 26, 26, 26) : Colors.White);
+        var inactiveFg = isLight ? PlaybarLightMutedIconBrush : PlaybarMutedIconBrush;
+
+        ListViewModeBtn.Background = !isGrid ? activeBg : transparent;
+        ListViewModeBtn.BorderBrush = !isGrid ? activeBorder : transparent;
+        if (ListViewModeIcon != null) ListViewModeIcon.Foreground = !isGrid ? activeFg : inactiveFg;
+
+        TileViewModeBtn.Background = isGrid ? activeBg : transparent;
+        TileViewModeBtn.BorderBrush = isGrid ? activeBorder : transparent;
+        if (TileViewModeIcon != null) TileViewModeIcon.Foreground = isGrid ? activeFg : inactiveFg;
     }
 
     private void ApplyAudioConfigFromSettings()
@@ -1224,7 +1245,7 @@ public sealed partial class MainWindow : Window
         if (HygieneBtn != null) HygieneBtn.Visibility = libToolbarVis;
         if (SearchHostGrid != null) SearchHostGrid.Visibility = libToolbarVis;
         if (BrowseBtn != null) BrowseBtn.Visibility = libToolbarVis;
-        if (ViewToggleBtn != null) ViewToggleBtn.Visibility = libToolbarVis;
+        if (ViewModeSegment != null) ViewModeSegment.Visibility = libToolbarVis;
         if (TitleBarRightDivider != null) TitleBarRightDivider.Visibility = libToolbarVis;
         UpdateTitleBarPassthrough();
 
@@ -2621,11 +2642,14 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ViewToggleBtn_Click(object sender, RoutedEventArgs e)
+    private void ListViewModeBtn_Click(object sender, RoutedEventArgs e) => SetViewMode(toGrid: false);
+    private void TileViewModeBtn_Click(object sender, RoutedEventArgs e) => SetViewMode(toGrid: true);
+
+    private void SetViewMode(bool toGrid)
     {
+        if (IsTileMode == toGrid) return;
         var selected = GetPrimarySelectedTrack();
-        bool currentlyGrid = IsTileMode;
-        _settings.ViewMode = currentlyGrid ? "Table" : "Grid";
+        _settings.ViewMode = toGrid ? "Grid" : "Table";
         ApplyViewModeVisuals();
         if (selected != null && _visibleTracks.Contains(selected))
         {
@@ -5564,7 +5588,7 @@ public sealed partial class MainWindow : Window
             AddElementRect(HygieneBtn);
             AddElementRect(SearchHostGrid);
             AddElementRect(BrowseBtn);
-            AddElementRect(ViewToggleBtn);
+            AddElementRect(ViewModeSegment);
             AddElementRect(SettingsBtn);
 
             // Ensure tall ContentDialogs or open Flyouts overlapping the top 44px receive pointer input cleanly.

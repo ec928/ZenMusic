@@ -245,9 +245,34 @@
                         </MenuFlyout>
                     </Button.Flyout>
                 </Button>
-                <Button x:Name="ViewToggleBtn" AutomationProperties.Name="Switch between table and tiles" Style="{StaticResource TitleButtonStyle}" ToolTipService.ToolTip="Switch Track Table / Tile View" Click="ViewToggleBtn_Click">
-                    <FontIcon x:Name="ViewToggleIcon" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE80A;" FontSize="14"/>
-                </Button>
+                <Border x:Name="ViewModeSegment"
+                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="2"
+                        VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="1">
+                        <Button x:Name="ListViewModeBtn"
+                                AutomationProperties.Name="Track table view"
+                                Style="{StaticResource SubtleButtonStyle}"
+                                Width="28" Height="24" MinWidth="0" MinHeight="0" Padding="0"
+                                CornerRadius="4" BorderThickness="1"
+                                ToolTipService.ToolTip="Track Table View"
+                                Click="ListViewModeBtn_Click">
+                            <FontIcon x:Name="ListViewModeIcon" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE8FD;" FontSize="13"/>
+                        </Button>
+                        <Button x:Name="TileViewModeBtn"
+                                AutomationProperties.Name="Album tile view"
+                                Style="{StaticResource SubtleButtonStyle}"
+                                Width="28" Height="24" MinWidth="0" MinHeight="0" Padding="0"
+                                CornerRadius="4" BorderThickness="1"
+                                ToolTipService.ToolTip="Album Tile View"
+                                Click="TileViewModeBtn_Click">
+                            <FontIcon x:Name="TileViewModeIcon" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE8A9;" FontSize="13"/>
+                        </Button>
+                    </StackPanel>
+                </Border>
                 <Border x:Name="TitleBarRightDivider" Width="1" Height="14" Margin="3,0" Background="{ThemeResource DividerStrokeColorDefaultBrush}" VerticalAlignment="Center"/>
                 <Button x:Name="SettingsBtn" AutomationProperties.Name="Settings" Style="{StaticResource TitleButtonStyle}" ToolTipService.ToolTip="Settings (Audio, Visualizer, Theme, Rescan)" Click="SettingsBtn_Click">
                     <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE713;" FontSize="14"/>
