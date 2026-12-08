@@ -62,8 +62,10 @@ try {
 Write-Host "  Store assets generated in Assets\ (7 tiles)."
 
 # ---- Keep Package.appxmanifest Version in sync ----
-$mText = Get-Content $manifestSrc -Raw
-$mUpdated = [regex]::Replace($mText, 'Version="[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+"', "Version=`"$pkgVersion`"")
+# Read as UTF-8 explicitly (PS 5.1 reads BOM-less files as ANSI and would mangle the en dash
+# in DisplayName), and touch only the Identity element's Version, not TargetDeviceFamily MinVersion.
+$mText = [System.IO.File]::ReadAllText($manifestSrc, [System.Text.Encoding]::UTF8)
+$mUpdated = [regex]::Replace($mText, '(<Identity\b[^>]*?\sVersion=")[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(")', "`${1}$pkgVersion`${2}")
 if ($mUpdated -ne $mText) {
     [System.IO.File]::WriteAllText($manifestSrc, $mUpdated, (New-Object System.Text.UTF8Encoding($false)))
 }
